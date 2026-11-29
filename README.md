@@ -2,7 +2,7 @@
 
 一个用 Go 写的终端镜像源管理器。**所有镜像源能力都由 Lua 插件提供**，Go 只负责 TUI、安全沙箱、原子写入、备份与撤销。
 
-pip / npm / cargo / go / flutter 五个源都只是普通 Lua 文件——它们和用户写的
+pip / npm / cargo / go / flutter / maven / gradle 七个源都只是普通 Lua 文件——它们和用户写的
 第三方插件走完全相同的加载路径、沙箱和 Provider 接口：
 
 | id | 生态 | 写什么 |
@@ -12,6 +12,8 @@ pip / npm / cargo / go / flutter 五个源都只是普通 Lua 文件——它们
 | `cargo` | Rust | `.cargo/config.toml` 托管块（三张表协同）+ rustup 的 `RUSTUP_DIST_SERVER` / `RUSTUP_UPDATE_ROOT` |
 | `go` | Go | `$GOENV` 托管块（`GOPROXY` / `GOSUMDB`） |
 | `flutter` | Flutter / Dart | `PUB_HOSTED_URL` + `FLUTTER_STORAGE_BASE_URL` |
+| `maven` | Java / Maven | `~/.m2/settings.xml` 的 `<mirrors>` 托管块；已有的 settings.xml 只插入一条 mirror，其余内容原样保留 |
+| `gradle` | Java / Gradle | `~/.gradle/init.d/keep-mirrors.gradle` 初始化脚本：项目仓库之前插入镜像，pluginManagement 与 dependencyResolutionManagement 一并覆盖 |
 
 一个插件管的是一个**工具组**，不是单个命令：Python 有 pip / uv / pdm 三个互相
 不读对方配置的安装器，Rust 的 crate 和工具链来自两个不同的主机。选一次方案集，
@@ -20,7 +22,7 @@ pip / npm / cargo / go / flutter 五个源都只是普通 Lua 文件——它们
 
 ## 为什么是 Lua 插件
 
-加一种新镜像源（比如 conda、maven、deno）不需要改 Go 代码、不需要重新编译：
+加一种新镜像源（比如 gem、conda、deno）不需要改 Go 代码、不需要重新编译：
 把 `.lua` 文件放进插件目录即可。pip / npm / cargo / go 本身就是普通插件。
 
 **插件不编译进二进制**，运行时从磁盘加载：
@@ -142,6 +144,16 @@ trusted-host = pypi.tuna.tsinghua.edu.cn
 `ERR_INVALID_URL`，空值是无效配置而不是默认值。`--preset=official` 就是把
 托管块从文件里干净地拿掉，工具回到内置默认行为。
 
+不是所有配置文件都是 `key = value`。Maven 的 `settings.xml` 与 Gradle 的
+初始化脚本用 `syntax = "raw"` 把正文原样交给托管块，再用 `before` / `after`
+指定插入位置——Maven 的 `<mirror>` 必须落在 `<mirrors>` 里、并且排在用户已有
+条目之前（Maven 只取第一个匹配的 mirror），Gradle 则要写进以 `//` 注释的
+Groovy 文件。块外的内容、文件本身的格式和用户自己的 mirror 一样原样保留。
+
+Gradle 的 wrapper 下载地址（`gradle/wrapper/gradle-wrapper.properties` 里的
+`distributionUrl`）是每个项目自己的，没有全局设置，这个插件不碰它（Maven
+wrapper 的 `maven-wrapper.properties` 同理）；它管的是依赖、插件和设置级的仓库。
+
 ## 状态与备份
 
 ```
@@ -174,7 +186,7 @@ return M
 
 ## 当前状态
 
-已完成：Lua 沙箱与契约、pip / npm / cargo / go / flutter 五个插件、托管块写入、
+已完成：Lua 沙箱与契约、pip / npm / cargo / go / flutter / maven / gradle 七个插件、托管块写入、
 备份撤销、环境变量（Windows HKCU + POSIX profile）、测速、TUI、无头 CLI、
 插件目录分离（official / user）、首次运行播种、热重载、**从插件分支同步**。
 
@@ -223,7 +235,7 @@ verify 和 build，`release` 一步有 `if` 守卫，不会误发版。
 计划中：
 
 - 本地导入：`km plugin import <path>`
-- 更多源（maven / gradle / gem / conda / apt / docker / pnpm / deno）、
+- 更多源（gem / conda / apt / docker / pnpm / deno）、
   方案集一键切换、命名快照导入导出
 
 ## 文档

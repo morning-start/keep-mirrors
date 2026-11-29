@@ -31,6 +31,12 @@ const (
 	FormatKV Format = "kv"
 	// FormatYAML is "key: value" under an optional top-level section.
 	FormatYAML Format = "yaml"
+	// FormatRaw emits the supplied text verbatim. It is for file bodies whose
+	// grammar is not "key = value" and has no business being generated here:
+	// an XML fragment for Maven's settings.xml, a Groovy init script for
+	// Gradle. The plugin owns the text; the managed block still gives backups,
+	// diff and undo.
+	FormatRaw Format = "raw"
 )
 
 // Entry is one setting inside a managed block.
@@ -48,6 +54,21 @@ type Entry struct {
 // format. Consecutive entries sharing a section are emitted under a single
 // section header.
 func Render(format Format, entries []Entry) string {
+	// Raw bodies are supplied whole. Entries are joined one per line so a
+	// caller with only Entries can still build a body, but structured section
+	// headers are deliberately not emitted: the text is exactly what the
+	// plugin wrote.
+	if format == FormatRaw {
+		var raw strings.Builder
+		for i, e := range entries {
+			if i > 0 {
+				raw.WriteString("\n")
+			}
+			raw.WriteString(e.Value)
+		}
+		return raw.String()
+	}
+
 	var b strings.Builder
 	cur := "\x00" // sentinel: no section emitted yet
 	first := true

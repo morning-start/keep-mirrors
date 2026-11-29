@@ -5,6 +5,76 @@ import (
 	"testing"
 )
 
+// TestReplaceAtInsertsAfterAnchor pins the placement rule Maven needs: the
+// mirror block has to land on the line *after* <mirrors> so it is the first
+// match (Maven picks the first mirror and never merges them).
+func TestReplaceAtInsertsAfterAnchor(t *testing.T) {
+	original := "<settings>\n  <mirrors>\n    <mirror><id>corp</id></mirror>\n  </mirrors>\n</settings>\n"
+	got, err := ReplaceAt(original,
+		Block{Name: "m", Format: XML, Body: "    <mirror><id>keep-mirrors</id></mirror>"},
+		"", "<mirrors>")
+	if err != nil {
+		t.Fatalf("ReplaceAt: %v", err)
+	}
+	want := "<settings>\n  <mirrors>\n" +
+		"<!-- >>> keep-mirrors:m >>> -->\n" +
+		"    <mirror><id>keep-mirrors</id></mirror>\n" +
+		"<!-- <<< keep-mirrors:m <<< -->\n" +
+		"    <mirror><id>corp</id></mirror>\n  </mirrors>\n</settings>\n"
+	if got != want {
+		t.Fatalf("insert-after produced:\n%q\nwant:\n%q", got, want)
+	}
+	if back := Remove(got, "m", XML); back != original {
+		t.Errorf("removing the inserted block did not restore the original:\n got %q\nwant %q", back, original)
+	}
+}
+
+// TestReplaceAtInsertsBeforeAnchor covers the other placement: a whole
+// <mirrors> element goes before </settings>.
+func TestReplaceAtInsertsBeforeAnchor(t *testing.T) {
+	original := "<settings>\n</settings>\n"
+	got, err := ReplaceAt(original,
+		Block{Name: "m", Format: XML, Body: "  <mirrors/>"}, "</settings>", "")
+	if err != nil {
+		t.Fatalf("ReplaceAt: %v", err)
+	}
+	if !strings.Contains(got, "  <mirrors/>\n<!-- <<< keep-mirrors:m <<< -->\n</settings>") {
+		t.Errorf("block was not placed before the anchor:\n%s", got)
+	}
+}
+
+// TestReplaceAtMissingAnchorFails: appending at end-of-file would put an XML
+// block outside the root element, and the file would still be written. Failing
+// is the only safe outcome.
+func TestReplaceAtMissingAnchorFails(t *testing.T) {
+	if _, err := ReplaceAt("nothing here\n", Block{Name: "m", Format: XML, Body: "x"},
+		"</settings>", ""); err == nil {
+		t.Fatal("a missing anchor was accepted; the block would have been appended")
+	}
+}
+
+// TestReplaceAtRejectsTwoAnchors keeps the placement unambiguous.
+func TestReplaceAtRejectsTwoAnchors(t *testing.T) {
+	if _, err := ReplaceAt("a\n", Block{Name: "m", Format: Hash, Body: "k = v"},
+		"a", "a"); err == nil {
+		t.Fatal("before and after were both accepted")
+	}
+}
+
+// TestReplaceAtExistingBlockIgnoresAnchor: once a block exists its position is
+// the user's formatting, so an anchor that no longer matches must not turn a
+// rewrite into an error.
+func TestReplaceAtExistingBlockIgnoresAnchor(t *testing.T) {
+	first := Replace("a = 1\n", Block{Name: "t", Format: Hash, Body: "k = v"})
+	got, err := ReplaceAt(first, Block{Name: "t", Format: Hash, Body: "k = w"}, "no-such-line", "")
+	if err != nil {
+		t.Fatalf("ReplaceAt on an existing block: %v", err)
+	}
+	if !strings.Contains(got, "k = w") {
+		t.Errorf("block was not rewritten:\n%s", got)
+	}
+}
+
 // TestRemoveRoundTrips checks the property that makes "restore default" safe:
 // Replace followed by Remove must reproduce the original bytes. A block's
 // separator line belongs to the block, not to the file.

@@ -11,8 +11,8 @@
 ## 1. 项目是什么
 
 Go 写的终端镜像源管理器。**所有镜像源能力由 Lua 插件提供**（pip / npm /
-cargo / go 就是四个普通 Lua 文件，运行时从磁盘加载），Go 负责 TUI、沙箱、
-原子写入、备份撤销。
+cargo / go / flutter / maven / gradle 就是七个普通 Lua 文件，运行时从磁盘
+加载），Go 负责 TUI、沙箱、原子写入、备份撤销。
 
 插件在运行期存在于 `%APPDATA%\keep-mirrors\plugins\{official,user}\`，仓库里的
 `internal/plugins/` 是首次运行用的种子快照，两者角色不同，见 §3.3。
@@ -348,6 +348,22 @@ LIFO——`paths.Reset` 必须**先注册**，否则它会在环境变量还原�
 写这类测试时：断言"持久化成功"要走 `env.Read`（各平台自己的实现），不要断言
 进程内 `os.Getenv`；涉及顺序的两步操作要真的写两遍，单步测试看不出覆盖问题。
 
+### 4.12 不是所有文件都能在末尾追加托管块
+
+托管块默认追加到文件末尾，对 INI / TOML / `.npmrc` 都对，对 XML 就是错的：
+`~/.m2/settings.xml` 的 `<mirror>` 必须写进 `<settings>` 里的 `<mirrors>`，
+写到 `</settings>` 后面 Maven 根本不读。所以 `config` 变更加了两样东西：
+`syntax = "raw"`（正文由插件原样提供）和 `before` / `after`（插在锚点行旁边）。
+
+三条容易踩的：
+
+- 锚点找不到时 `Describe` **报错**，不会退回追加——静默追加会写出一个看起来
+  应用成功、工具却读不到的文件。
+- 块已存在时锚点被忽略，原地重写；锚点只用于第一次插入。
+- 判断该用哪种形态时要看**块外**的文本。`maven.lua` 在 settings.xml 不存在时
+  把整份文档写进块里，下次读回时块内当然有 `<mirrors>`；直接据此再插一次就
+  成了块里套块。`outside_block()` 就是干这个的。
+
 
 ---
 
@@ -366,6 +382,10 @@ LIFO——`paths.Reset` 必须**先注册**，否则它会在环境变量还原�
    遍历种子包里的每个文件，新插件无需登记就会被测到
 7. `go test ./cmd/km/` 的往返测试会覆盖新插件
 8. 补进 [插件契约](docs/plugin-contract.md) 的源清单
+
+如果目标格式不是 `key = value`（XML、Groovy、其它脚本），**不要**改 Go 的
+渲染器：用 `syntax = "raw"` 提供正文，再用 `before` / `after` 指定插入位置，
+见[插件契约](docs/plugin-contract.md)的「Bodies whose grammar is not key = value」。
 
 **不要**为它加任何 Go 代码。如果需要 Go 侧能力，先想清楚能不能用现有的
 `km.fs` / `km.env` / `km.exec` / `km.http` 表达。

@@ -42,6 +42,7 @@ func sandbox(t *testing.T) string {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("CARGO_HOME", "")
 	t.Setenv("GOENV", "")
+	t.Setenv("GRADLE_USER_HOME", "")
 	t.Setenv("GOPROXY", "")
 	paths.Reset()
 	// The tests call loadRegistry directly instead of going through run(), so
@@ -70,7 +71,7 @@ func TestStatusReadBack(t *testing.T) {
 	m := app.New(reg)
 	m.Cursor = 0
 
-	for _, id := range []string{"pip", "npm", "cargo", "go"} {
+	for _, id := range []string{"pip", "npm", "cargo", "go", "maven", "gradle"} {
 		p, ok := reg.Get(id)
 		if !ok {
 			t.Fatalf("provider %s not found", id)
@@ -157,7 +158,15 @@ func TestUndoRestoresEnv(t *testing.T) {
 		t.Fatalf("env.Read: %v", err)
 	}
 
-	opts, pid, err := resolvePreset(p, "huawei")
+	// Pick a preset that actually differs from the current value. A developer
+	// machine may already have one of them applied, and then the plan is empty
+	// and no backup exists to undo — the test would fail on machine state
+	// rather than on a regression.
+	pick := presetDiffering(p, "registry", before)
+	if pick == "" {
+		t.Skipf("every npm preset is already in effect (registry=%q)", before)
+	}
+	opts, pid, err := resolvePreset(p, pick)
 	if err != nil {
 		t.Fatalf("resolvePreset: %v", err)
 	}
@@ -182,8 +191,8 @@ func TestUndoRestoresEnv(t *testing.T) {
 		t.Fatalf("env.Read after apply: %v", err)
 	}
 	if after == before {
-		// The huawei preset is deliberately not the one this machine already
-		// had applied, so an unchanged value means the apply did nothing.
+		// presetDiffering picked a value that is not the current one, so an
+		// unchanged value means the apply did nothing.
 		t.Errorf("apply did not change npm_config_registry (still %q)", after)
 	}
 
@@ -333,6 +342,26 @@ func TestOfficialPresetStripsTheBlock(t *testing.T) {
 			}
 		})
 	}
+}
+
+// presetDiffering returns the id of the first non-official preset whose value
+// for key differs from cur. Trailing slashes are ignored because the plugins
+// trim them before writing, so ".../npm/" and ".../npm" are the same mirror.
+func presetDiffering(p provider.Provider, key, cur string) string {
+	cur = strings.TrimRight(cur, "/")
+	for _, pr := range p.Presets() {
+		if pr.ID == "official" {
+			continue
+		}
+		v, ok := pr.Opts[key].(string)
+		if !ok || v == "" {
+			continue
+		}
+		if strings.TrimRight(v, "/") != cur {
+			return pr.ID
+		}
+	}
+	return ""
 }
 
 // presetOtherThan returns the id of the first preset that is not "official",

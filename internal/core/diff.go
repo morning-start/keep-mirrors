@@ -45,8 +45,13 @@ func (c *Change) describe() error {
 			return fmt.Errorf("read %s: %w", c.File, err)
 		}
 		c.Before = cur
-		body := config.Render(c.CF, c.Entries)
-		c.After = marker.Replace(cur, marker.Block{Name: c.Block, Format: c.Format, Body: body})
+		body := c.blockBody()
+		c.After, err = marker.ReplaceAt(cur,
+			marker.Block{Name: c.Block, Format: c.Format, Body: body},
+			c.InsertBefore, c.InsertAfter)
+		if err != nil {
+			return fmt.Errorf("%s: %w", displayPath(c.File), err)
+		}
 		c.Summary = describeConfig(c, body)
 
 	case ChangeConfigRemove:
@@ -77,6 +82,15 @@ func (c *Change) describe() error {
 		c.Summary = fmt.Sprintf("env %s: remove (%s)", c.Name, orUnset(c.Before))
 	}
 	return nil
+}
+
+// blockBody renders the content between the two sentinels. A raw change
+// carries its body verbatim; every structured syntax goes through config.
+func (c *Change) blockBody() string {
+	if c.CF == config.FormatRaw {
+		return c.Body
+	}
+	return config.Render(c.CF, c.Entries)
 }
 
 // Unchanged reports whether applying c would leave the world exactly as it is.

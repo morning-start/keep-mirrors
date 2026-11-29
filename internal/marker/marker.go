@@ -102,6 +102,28 @@ func Find(content, name string, f Format) (start, end int, ok bool) {
 // exist yet, which keeps it clear of any content the user may have at the top
 // of the file (shebangs, license headers, tool preambles).
 func Replace(content string, b Block) string {
+	// ReplaceAt cannot fail without an anchor, so the error is discarded here
+	// and surfaced only by the anchored entry point.
+	out, _ := ReplaceAt(content, b, "", "")
+	return out
+}
+
+// ReplaceAt inserts or replaces a managed block and reports an error when an
+// anchor was requested but the file does not contain it.
+//
+// before and after name a line (matched by substring) that a *new* block is
+// placed next to; a block that already exists is rewritten where it is, since
+// its position in the file is the user's formatting by then. At most one
+// anchor may be set.
+//
+// Anchors exist for formats where appending at end-of-file is wrong. An XML
+// document, for example, must receive its block inside the root element;
+// appending it after </settings> would produce a file the tool cannot read.
+func ReplaceAt(content string, b Block, before, after string) (string, error) {
+	if before != "" && after != "" {
+		return "", fmt.Errorf("block %q: before and after are mutually exclusive", b.Name)
+	}
+
 	block := b.Head() + "\n" + strings.TrimRight(b.Body, "\n") + "\n" + b.Tail()
 
 	if start, end, ok := Find(content, b.Name, b.Format); ok {
@@ -110,17 +132,44 @@ func Replace(content string, b Block) string {
 		out = append(out, lines[:start]...)
 		out = append(out, block)
 		out = append(out, lines[end:]...)
-		return strings.Join(out, "\n")
+		return strings.Join(out, "\n"), nil
 	}
 
-	if content == "" {
-		return block + "\n"
+	if before == "" && after == "" {
+		if content == "" {
+			return block + "\n", nil
+		}
+		sep := "\n"
+		if !strings.HasSuffix(content, "\n") {
+			sep = "\n\n"
+		}
+		return content + sep + block + "\n", nil
 	}
-	sep := "\n"
-	if !strings.HasSuffix(content, "\n") {
-		sep = "\n\n"
+
+	anchor, insertAfter := before, false
+	if anchor == "" {
+		anchor, insertAfter = after, true
 	}
-	return content + sep + block + "\n"
+	lines := strings.Split(content, "\n")
+	idx := -1
+	for i, ln := range lines {
+		if strings.Contains(ln, anchor) {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return "", fmt.Errorf("block %q: anchor %q not found", b.Name, anchor)
+	}
+	if insertAfter {
+		idx++
+	}
+
+	out := make([]string, 0, len(lines)+4)
+	out = append(out, lines[:idx]...)
+	out = append(out, block)
+	out = append(out, lines[idx:]...)
+	return strings.Join(out, "\n"), nil
 }
 
 // Remove strips the managed block from content and returns the new content.

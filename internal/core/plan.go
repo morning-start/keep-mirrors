@@ -51,6 +51,15 @@ type Change struct {
 	CF      config.Format // value syntax inside the block
 	Block   string        // logical block name, usually the provider id
 	Entries []config.Entry
+	// Body is the literal block body when CF is config.FormatRaw. Structured
+	// syntaxes render Entries instead; the two are never combined.
+	Body string
+	// InsertBefore / InsertAfter anchor a *new* block to a line of the file
+	// instead of appending it at the end. At most one is set. They exist for
+	// formats where end-of-file is the wrong place: an XML document needs its
+	// block inside the root element.
+	InsertBefore string
+	InsertAfter  string
 
 	// ChangeEnv fields.
 	Name  string
@@ -121,6 +130,24 @@ func (b *Builder) SetFile(file string, f marker.Format, cf config.Format, block 
 		CF:      cf,
 		Block:   block,
 		Entries: entries,
+	})
+	return b
+}
+
+// SetRawFile appends a managed-block rewrite whose body the plugin provides
+// verbatim, for files whose grammar is not "key = value" (Maven settings.xml,
+// Gradle init scripts). before/after anchor a block that does not exist yet;
+// pass empty strings to append at end-of-file.
+func (b *Builder) SetRawFile(file string, f marker.Format, block, body, before, after string) *Builder {
+	b.plan.Changes = append(b.plan.Changes, Change{
+		Kind:         ChangeConfig,
+		File:         paths.Expand(file),
+		Format:       f,
+		CF:           config.FormatRaw,
+		Block:        block,
+		Body:         body,
+		InsertBefore: before,
+		InsertAfter:  after,
 	})
 	return b
 }

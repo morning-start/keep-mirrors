@@ -9,7 +9,7 @@
 
 ### 1.1 只有一份契约，插件在磁盘上
 
-pip / npm / cargo / go 四个源不是 Go 内置的特殊逻辑，而是普通 Lua 文件。
+pip / npm / cargo / go / flutter / maven / gradle 七个源不是 Go 内置的特殊逻辑，而是普通 Lua 文件。
 它们和用户写的第三方插件走**完全相同**的加载路径、沙箱和 Provider 接口。
 
 运行时只从两个目录读，`user` 按 id 覆盖 `official`：
@@ -68,6 +68,25 @@ index-url = https://pypi.tuna.tsinghua.edu.cn/simple
 只有在文件里本来就没有托管块概念、且用户明确要求直接改结构时，才走
 section-aware 的结构化改写（且必定先备份）。
 
+### 1.4 不是所有配置都是 key = value
+
+托管块最初只渲染「section / key / value」四元组，Maven 与 Gradle 打破了这条
+假设：`~/.m2/settings.xml` 是 XML，Gradle 的初始化脚本是 Groovy，正文没法
+拆成键值对。于是 `config` 变更多了两条能力：
+
+- `syntax = "raw"`：正文由插件原样提供，Go 不做任何渲染；
+- `before` / `after`：把**新**块插到某一行旁边，而不是追加到文件末尾。
+  Maven 的 `<mirror>` 必须插进 `<settings>` 里的 `<mirrors>`，并且排在
+  用户已有 mirror 之前（Maven 只取第一个匹配项，不会合并）；Gradle 的脚本
+  则落在 `~/.gradle/init.d/`，靠 Gradle 自己加载。
+
+锚点只在块还不存在时起作用；块已在文件里就原地重写，位置是用户后来的格式。
+锚点找不到时 `Describe` 直接报错，而不是把块追加到 `</settings>` 之后——
+那样写出来的文件 Maven 读不了，却会显示「已应用」。
+
+插到哪儿也要由插件判断，而且必须看**托管块之外**的文本：一旦块里包着整个
+settings 文档，文件里当然有 `<mirrors>`，照它再插一次就会在块里套块。
+
 ---
 
 ## 2. 分层
@@ -108,7 +127,7 @@ section-aware 的结构化改写（且必定先备份）。
 | `paths` | 解析 `~`、应用数据目录、home 边界检查 | `Expand` 必须让 `C:\x` 保持绝对路径，不能拼成 `home/C:\x` |
 | `fsutil` | 原子写、读、模式保持、目录创建 | 临时文件与目标同目录，保证 rename 是同一文件系统内的原子操作 |
 | `marker` | 托管块的查找 / 替换 / 摘除 | 块外内容字节级不变；半写的块（有头无尾）按不存在处理 |
-| `config` | 四种语法的渲染 | 已带引号的值不重复引号；读回不在 Go 侧——插件 `status()` 用 Lua 模式读自己的块 |
+| `config` | 四种结构化语法 + raw 正文的渲染 | 已带引号的值不重复引号；读回不在 Go 侧——插件 `status()` 用 Lua 模式读自己的块 |
 | `env` | 环境变量读写与广播 | Windows 写 `HKCU\Environment` + `WM_SETTINGCHANGE`；POSIX 写 profile 托管块 |
 | `core` | Plan、Diff、Apply、Backup、Undo | Apply 前必 `Describe`；备份先于任何修改 |
 | `provider` | Provider 接口、`Preset` / `Setting` / `Status` 数据类型 | 接口字段与 Lua 契约 1:1；预设顺序即默认值顺序，不排序 |
@@ -449,6 +468,7 @@ BOM，于是第一行变成 `\ufeffsha=`，key 匹配不上，整个文件看起
 | 契约 | 种子里每个插件都能 load、能 `status()`、能 `plan()`，且 default preset 计划非空 | `internal/engine/plugins_test.go` |
 | 往返 | apply 后 `status()` 必须反映改动（防 §6.1）；official 预设必须摘除块且 status 归零（防 §6.8）；空值块读回不得捕获哨兵（防 §6.7） | `cmd/km/e2e_test.go` |
 | 纯 env 插件 | flutter 无配置文件：`status()` 必须读持久层而非进程环境，official 必须卸掉两个变量且不碰 `FLUTTER_GIT_URL`，恢复幂等 | `cmd/km/e2e_test.go` `TestFlutterEnvRoundTrip` |
+| JVM 文件 | 已有 settings.xml 的 proxies 与自己的 mirror 必须保留、keep-mirrors 排在已有 mirror 之前、official 后字节级还原；Gradle 脚本含插件解析/设置级/项目级三种仓库钩子，`GRADLE_USER_HOME` 生效 | `cmd/km/java_test.go` `TestMaven*` / `TestGradle*` |
 | 撤销 | apply 改变的值，undo 必须恢复到 apply 前；备份经 manifest 往返后仍带环境变量原值 | `cmd/km/e2e_test.go` |
 | 热重载 | 首轮不算变化、未改不重载、改/增/删都能发现、坏插件不拖垮其余、全坏时拒绝切换、遮蔽文件不误报、旧 VM 延迟关闭 | `internal/engine/reload_test.go` |
 | 插件同步 | SHA 未变不下载、不兼容契约被拒、坏 Lua 被拒、id 不匹配被拒、缺源被拒、全量校验后才落盘、dry-run 不写盘 | `internal/syncs/sync_test.go` |

@@ -294,6 +294,17 @@ func planFromTable(t *lua.LTable, providerID string) (*core.Plan, error) {
 			}
 			switch strOf(ct, "kind") {
 			case "config":
+				cf := configFormatOf(strOf(ct, "syntax"))
+				body := strOf(ct, "body")
+				if cf == config.FormatRaw || body != "" {
+					// A body is written verbatim: XML fragments, a Groovy
+					// init script, anything whose grammar is not key/value.
+					b.SetRawFile(strOf(ct, "file"),
+						markerFormatOf(strOf(ct, "format")),
+						strOf(ct, "block"), body,
+						strOf(ct, "before"), strOf(ct, "after"))
+					return
+				}
 				entries := []config.Entry{}
 				if et, ok := ct.RawGetString("entries").(*lua.LTable); ok {
 					et.ForEach(func(_, ev lua.LValue) {
@@ -311,7 +322,7 @@ func planFromTable(t *lua.LTable, providerID string) (*core.Plan, error) {
 				}
 				b.SetFile(strOf(ct, "file"),
 					markerFormatOf(strOf(ct, "format")),
-					configFormatOf(strOf(ct, "syntax")),
+					cf,
 					strOf(ct, "block"), entries...)
 
 			case "config-remove":
@@ -458,6 +469,8 @@ func configFormatOf(s string) config.Format {
 		return config.FormatKV
 	case "yaml":
 		return config.FormatYAML
+	case "raw":
+		return config.FormatRaw
 	default:
 		return config.FormatINI
 	}

@@ -88,6 +88,8 @@ default is exactly the original configuration a user can fall back to.
 | `cargo` | Rust / cargo + rustup | `.cargo/config.toml` block (three coordinated tables) + `RUSTUP_DIST_SERVER` / `RUSTUP_UPDATE_ROOT` |
 | `go` | Go | `$GOENV` block (`GOPROXY` / `GOSUMDB`) |
 | `flutter` | Flutter / Dart | `PUB_HOSTED_URL` + `FLUTTER_STORAGE_BASE_URL` only |
+| `maven` | Java / Maven | `~/.m2/settings.xml` block: a `<mirror>` inserted into the existing `<mirrors>` list, or a whole `<mirrors>` element, or a complete document when the file does not exist |
+| `gradle` | Java / Gradle | `~/.gradle/init.d/keep-mirrors.gradle`: an init script that registers the mirror before project, plugin and settings-level repositories |
 
 ## One plugin, several tools
 
@@ -170,6 +172,42 @@ end
 { kind = "env-unset", name = "PIP_INDEX_URL" }
 ```
 
+### Bodies whose grammar is not `key = value`
+
+Not every mirror lives in an INI-like file. Maven's `settings.xml` is XML and
+Gradle's init scripts are Groovy, so a `config` change can carry the block body
+verbatim and say where it goes:
+
+```lua
+{ kind   = "config",
+  file   = "~/.m2/settings.xml",
+  format = "xml",          -- comment style: hash|semicolon|slash|xml
+  syntax = "raw",          -- body is written as-is, entries are not used
+  block  = "maven",
+  body   = "<mirror>\n  <id>keep-mirrors</id>\n  ...\n</mirror>",
+  after  = "<mirrors>" }   -- optional: place the block next to this line
+```
+
+**`before` / `after`** name a line (matched by substring) that a *new* block is
+placed next to. At most one may be set; with neither, the block is appended at
+end-of-file as usual. They only matter while the block does not exist — a block
+already in the file is rewritten where it is, because its position is the
+user's formatting by then. If the named line is missing, `Describe` fails with
+an error instead of appending the block somewhere the tool would not read it.
+
+The rules that make raw bodies safe:
+
+- **The body must be deterministic.** Idempotency is decided by comparing the
+  block body byte for byte; regenerate exactly the same text for the same
+  options (iterate fixed lists, not maps).
+- **Decide placement from the text outside the block.** Once the block carries a
+  whole document (`settings.xml` was absent), the file contains `<mirrors>`
+  inside the block. Reading that and nesting a second block inside it produces
+  invalid XML. Strip the block first, then look at what remains.
+- **Removal is still `config-remove`.** The block is stripped as usual; for an
+  XML file that was created by us the file becomes empty, which Maven reads as
+  an empty settings document.
+
 **Restoring the official source is `config-remove`, never an empty value.**
 Writing `index-url = ` or `registry=` leaves the tool with an invalid config,
 not its default: npm fails every install with `ERR_INVALID_URL` on a blank
@@ -191,6 +229,7 @@ and `[^\n]*` (not `+`) for the value, so an empty value matches as empty.
 | `toml` | `key = "value"` (auto-quoted) | cargo/config.toml |
 | `kv` | `key=value` (no sections) | .npmrc, go env |
 | `yaml` | `  key: value` | YAML config |
+| `raw` | `body` verbatim | Maven settings.xml, Gradle init script |
 
 A value that already carries quotes (for example the TOML literal string
 `'keep-mirrors'`) is emitted verbatim, never double-quoted.
@@ -237,6 +276,10 @@ local s = body:find(">>> keep-mirrors:pip >>>", 1, true)
 -- wrong: '%-' is a lazy quantifier, so the search silently never matches
 local s = body:find(">>> keep%-mirrors:pip >>>", 1, true)
 ```
+
+For a raw body, read back with a plain find for the sentinels and a small
+pattern over your own block (`maven` reads its `<url>` element). Do not parse
+the whole file: the user's own entries are not ours to interpret.
 
 ## Sandbox limits
 
